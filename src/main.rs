@@ -21,6 +21,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::Instant,
 };
 use tao::{
     dpi::LogicalSize,
@@ -45,6 +46,7 @@ enum Action {
         link: String,
     },
     Login,
+    RetryLogin,
     Logout,
     Cancel,
     Reveal {
@@ -59,7 +61,6 @@ enum Message {
     Progress(download::Progress),
     Finished(Result<PathBuf, download::Failure>),
     Preview(Result<Playlist, download::Failure>),
-    LoginReturn(tao::window::WindowId),
 }
 
 fn send(view: &WebView, data: Value) {
@@ -95,6 +96,30 @@ impl App {
         }
     }
 
+    fn close_login(&mut self, view: &WebView, result: Value) {
+        if let Some(login) = self.login.take() {
+            login.window.set_visible(false);
+            drop(login);
+            send(view, result);
+        }
+    }
+
+    fn check_login(&mut self, view: &WebView) {
+        let now = Instant::now();
+        if let Some(login) = &mut self.login
+            && now >= login.next_check
+        {
+            match login.check(now) {
+                Ok(Some(session)) => {
+                    self.session = Some(session);
+                    self.close_login(view, json!({"connected":true}));
+                }
+                Ok(None) => {}
+                Err(message) => self.close_login(view, json!({"error":message})),
+            }
+        }
+    }
+
     fn start(&mut self) -> Arc<AtomicBool> {
         let flag = Arc::new(AtomicBool::new(false));
         self.running = Some(flag.clone());
@@ -108,7 +133,10 @@ impl App {
                 self.cancel();
             }
             Message::Request(Action::Ready) => send(view, json!({"folder": self.folder})),
-            Message::Request(Action::Cancel) => self.cancel(),
+            Message::Request(Action::Cancel) => {
+                self.cancel();
+                self.close_login(view, json!({"loginClosed": true}));
+            }
             Message::Request(Action::Reveal { index }) => {
                 if let Some(path) = self.history.get(index)
                     && (!path.exists() || !platform::reveal(path))
@@ -141,20 +169,19 @@ impl App {
                     login.window.set_focus();
                     return;
                 }
-                match Login::open(target, self.proxy.clone()) {
+                match Login::open(target, false) {
                     Ok(login) => self.login = Some(login),
                     Err(_) => send(view, json!({"error":"Couldn’t open YouTube sign-in."})),
                 }
             }
-            Message::LoginReturn(id) => {
+            Message::Request(Action::RetryLogin) => {
                 if let Some(login) = &self.login
-                    && login.window.id() == id
-                    && let Ok(cookies) = login.view.cookies()
-                    && let Some(session) = Session::from_youtube(cookies)
+                    && login.retry().is_err()
                 {
-                    self.session = Some(session);
-                    self.login = None;
-                    send(view, json!({"connected":true}));
+                    self.close_login(
+                        view,
+                        json!({"error":"Couldn’t reopen YouTube. Please sign in again."}),
+                    );
                 }
             }
             Message::Request(Action::Logout) => {
@@ -418,17 +445,30 @@ fn launch(smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
                     .as_ref()
                     .is_some_and(|login| login.window.id() == window_id)
                 {
-                    app.login = None;
-                    send(&view, json!({"loginClosed":true}));
+                    app.close_login(&view, json!({"loginClosed":true}));
                 }
             }
             // CI waits for the actual frontend to initialize and send its first IPC message.
             Event::UserEvent(Message::Request(Action::Ready)) if smoke => {
                 eprintln!("Interface ready");
-                app.closing = true;
+                app.login = Some(Login::smoke_test(target));
+            }
+            Event::MainEventsCleared if app.login.is_some() => {
+                app.check_login(&view);
+                if smoke && app.login.is_none() {
+                    assert!(
+                        app.session.is_some(),
+                        "Delayed test session was not detected"
+                    );
+                    eprintln!("Sign-in window closed");
+                    app.closing = true;
+                }
             }
             Event::UserEvent(msg) => app.handle(msg, &view, target),
             _ => {}
+        }
+        if let Some(login) = &app.login {
+            *control = ControlFlow::WaitUntil(login.next_check);
         }
         if app.closing {
             window.set_visible(false);

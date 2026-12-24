@@ -1,15 +1,37 @@
 use crate::Message;
-use std::{io::Write, sync::Arc};
+use std::{
+    io::Write,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tao::{
     dpi::LogicalSize,
-    event_loop::{EventLoopProxy, EventLoopWindowTarget},
+    event_loop::EventLoopWindowTarget,
     window::{Window, WindowBuilder},
 };
 use url::Url;
-use wry::{PageLoadEvent, WebView, WebViewBuilder, cookie::Cookie};
+use wry::{WebView, WebViewBuilder, cookie::Cookie};
 
-const LOGIN: &str =
-    "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fwww.youtube.com%2F";
+// Let YouTube choose the Google verification flow and the YouTube callback.
+const LOGIN: &str = "https://www.youtube.com/signin?app=desktop&next=%2F";
+const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+const TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+// Regional redirects may set the Google session before returning to YouTube.
+// Only accept these endpoints on domains from https://www.google.com/supported_domains.
+fn regional_redirect(url: &Url) -> bool {
+    matches!(
+        url.path(),
+        "/accounts/SetSID" | "/SetSID" | "/CheckCookie" | "/accounts/CheckCookie"
+    ) && url
+        .host_str()
+        .and_then(|host| host.strip_prefix("accounts.google."))
+        .is_some_and(|suffix| {
+            include_str!("google-suffixes.txt")
+                .split_ascii_whitespace()
+                .any(|s| s == suffix)
+        })
+}
 
 fn trusted(url: &str) -> bool {
     Url::parse(url).is_ok_and(|u| {
@@ -17,37 +39,39 @@ fn trusted(url: &str) -> bool {
             && u.port().is_none()
             && u.username().is_empty()
             && u.password().is_none()
-            && matches!(
-                u.host_str(),
-                Some(
-                    "accounts.google.com"
-                        | "accounts.youtube.com"
-                        | "youtube.com"
-                        | "www.youtube.com"
-                        | "consent.youtube.com"
-                        | "consent.google.com"
-                        | "www.google.com"
-                        | "myaccount.google.com"
-                )
-            )
+            && (regional_redirect(&u)
+                || matches!(
+                    u.host_str(),
+                    Some(
+                        "accounts.google.com"
+                            | "accounts.youtube.com"
+                            | "youtube.com"
+                            | "www.youtube.com"
+                            | "consent.youtube.com"
+                            | "consent.google.com"
+                            | "www.google.com"
+                            | "myaccount.google.com"
+                    )
+                ))
     })
 }
 
 pub struct Login {
-    pub view: WebView,
+    view: WebView,
+    pub next_check: Instant,
+    deadline: Instant,
     pub window: Window,
 }
 
 impl Login {
     pub fn open(
         target: &EventLoopWindowTarget<Message>,
-        proxy: EventLoopProxy<Message>,
+        offline: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let window = WindowBuilder::new()
             .with_title("YouTube sign-in · Siames")
             .with_inner_size(LogicalSize::new(640., 710.))
             .build(target)?;
-        let id = window.id();
         // A private, separate view with no app IPC and no scripted access to the login page.
         #[cfg(windows)]
         let mut context = crate::platform::web_context("Login");
@@ -57,20 +81,64 @@ impl Login {
         let builder = WebViewBuilder::new();
         let view = builder
             .with_incognito(true)
-            .with_navigation_handler(|url| trusted(&url))
-            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-            .with_on_page_load_handler(move |event, url| {
-                if matches!(event, PageLoadEvent::Finished)
-                    && Url::parse(&url).is_ok_and(|u| {
-                        matches!(u.host_str(), Some("www.youtube.com" | "youtube.com"))
-                    })
-                {
-                    let _ = proxy.send_event(Message::LoginReturn(id));
+            .with_navigation_handler(move |url| {
+                if offline {
+                    url == "about:blank"
+                } else {
+                    trusted(&url)
                 }
             })
-            .with_url(LOGIN)
+            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+            .with_url(if offline { "about:blank" } else { LOGIN })
             .build(&window)?;
-        Ok(Self { view, window })
+        let now = Instant::now();
+        Ok(Self {
+            view,
+            window,
+            next_check: now + CHECK_INTERVAL,
+            deadline: now + TIMEOUT,
+        })
+    }
+
+    pub fn retry(&self) -> wry::Result<()> {
+        self.view.load_url(LOGIN)?;
+        self.window.set_focus();
+        Ok(())
+    }
+
+    // Google verification can finish without a final page-load notification.
+    // WebView2 may also expose the session after navigation has completed.
+    pub fn check(&mut self, now: Instant) -> Result<Option<Session>, &'static str> {
+        if now >= self.deadline {
+            return Err("Sign-in timed out. Choose Sign in to try again.");
+        }
+        self.next_check = (now + CHECK_INTERVAL).min(self.deadline);
+        #[cfg(windows)]
+        let cookies = self.view.cookies_for_url("https://www.youtube.com/");
+        #[cfg(target_os = "macos")]
+        let cookies = self.view.cookies();
+        cookies
+            .map(Session::from_youtube)
+            .map_err(|_| "Couldn’t check the YouTube session. Please sign in again.")
+    }
+
+    // Run the native smoke test in an offline private window. No account or
+    // network access is needed, and there is no navigation after the first check.
+    pub fn smoke_test(target: &EventLoopWindowTarget<Message>) -> Self {
+        let mut login = Self::open(target, true).expect("Open offline sign-in window");
+        assert!(login.check(Instant::now()).unwrap().is_none());
+        assert!(login.check(login.deadline).is_err());
+        login
+            .view
+            .set_cookie(
+                &Cookie::build(("SAPISID", "offline-fixture"))
+                    .domain("www.youtube.com")
+                    .path("/")
+                    .secure(true)
+                    .build(),
+            )
+            .unwrap();
+        login
     }
 }
 
@@ -133,14 +201,44 @@ mod tests {
     #[test]
     fn login_navigation_is_limited_to_trusted_origins() {
         assert!(trusted(LOGIN));
+        assert!(trusted("https://accounts.google.com/v3/signin/identifier"));
+        assert!(trusted("https://accounts.google.com.bh/accounts/SetSID"));
+        assert!(trusted("https://accounts.google.co.uk/SetSID"));
+        assert!(trusted(
+            "https://www.youtube.com/signin?action_handle_signin=true"
+        ));
         for url in [
             "https://www.youtube.com.evil.example/",
             "http://www.youtube.com",
             "https://accounts.google.com@other.example",
             "file:///etc/passwd",
+            "https://accounts.google.com.bh.evil.example/accounts/SetSID",
+            "https://accounts.google.com.bh/other",
+            "https://accounts.google.example/SetSID",
+            "https://accounts.google.com:8443/",
+            "http://accounts.google.com.bh/accounts/SetSID",
         ] {
             assert!(!trusted(url));
         }
+    }
+
+    #[test]
+    fn missing_expired_and_invalid_session_cookies_do_not_finish_login() {
+        let cookie = |value| {
+            Cookie::build(("SAPISID", value))
+                .domain(".youtube.com")
+                .secure(true)
+        };
+        let cookies = vec![
+            cookie("").build(),
+            cookie("invalid\n").build(),
+            cookie("expired")
+                .expires(wry::cookie::time::OffsetDateTime::now_utc() - Duration::from_secs(10))
+                .build(),
+            cookie("insecure").secure(false).build(),
+            cookie("other").domain(".youtube.com.example").build(),
+        ];
+        assert!(Session::from_youtube(cookies).is_none());
     }
 
     #[test]

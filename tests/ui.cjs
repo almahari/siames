@@ -47,6 +47,28 @@ for (let i = 0; i < 2; i++) {
   });
 }
 assert.equal(opened, 0, 'Verification errors must stay inline');
+control('#login').onclick();
+assert.equal(messages.at(-1).action, 'login');
+assert.notEqual(control('#cancel').hidden, true, 'Sign-in must be cancellable');
+assert.equal(control('#retryLogin').hidden, false);
+control('#retryLogin').onclick();
+assert.equal(messages.at(-1).action, 'retrylogin');
+control('#cancel').onclick();
+assert.equal(messages.at(-1).action, 'cancel');
+window.receive({ loginClosed: true });
+assert.equal(control('#retryLogin').hidden, true);
+control('#login').onclick();
+window.receive({ error: 'Sign-in timed out.' });
+assert.equal(control('#working').hidden, true);
+assert.match(control('#message').textContent, /timed out/);
+assert.equal(control('#settings').disabled, false);
+control('#login').onclick();
+window.receive({ connected: true });
+assert.equal(control('#accountName').textContent, 'Sign out');
+assert.equal(control('#working').hidden, true);
+control('#account').onclick();
+assert.equal(messages.at(-1).action, 'logout');
+window.receive({ connected: false });
 const input = control('#url');
 const submit = () => control('form').onsubmit({ preventDefault() {} });
 input.value = 'https://www.youtube.com/watch?v=a_B-c012345&list=PL123';

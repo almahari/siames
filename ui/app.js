@@ -28,6 +28,7 @@ function busy(value, status = 'Preparing download…') {
   $('#working').hidden = !value;
   $('#current').hidden = true;
   $('#cancel').disabled = false;
+  $('#retryLogin').hidden = true;
   $('#status').textContent = status;
   meter.removeAttribute('value');
   cancelling = false;
@@ -81,10 +82,12 @@ $('#account').onclick = $('#help').onclick = () => {
   else account.showModal();
 };
 $('#closeAccount').onclick = $('#stayGuest').onclick = () => account.close();
+$('#retryLogin').onclick = () => request('retrylogin');
 $('#login').onclick = () => {
   account.close();
-  busy(true, 'Waiting for YouTube sign-in…');
-  $('#cancel').hidden = true;
+  busy(true, 'Waiting for Google verification…');
+  $('#retryLogin').hidden = false;
+  feedback('Already approved on your phone? If the window stalls, click Retry sign-in.');
   request('login');
 };
 
@@ -266,7 +269,6 @@ window.receive = (data) => {
     itemFinished(data);
   } else {
     busy(false);
-    $('#cancel').hidden = false;
     if ('connected' in data) {
       connected = data.connected;
       $('#accountName').textContent = connected ? 'Sign out' : 'Sign in';

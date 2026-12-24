@@ -35,7 +35,9 @@ If you cancel or YouTube blocks a request, completed files stay in place. Click 
 
 ## Optional YouTube sign-in
 
-Downloads start as a guest. If YouTube requests verification, Siames shows an inline message. To sign in, click **Sign in** and **Continue to Google**. This opens a separate private window. After a successful YouTube login, the window closes and **Sign out** appears. Start the download again when ready.
+Downloads start as a guest. If YouTube requests verification, Siames shows an inline message. To sign in, click **Sign in** and **Continue to Google**. This opens a separate private window. Complete any verification Google requests. Siames checks for a YouTube session once a second. Once signed in, the window closes and **Sign out** appears. Start the download again when ready.
+
+If the window stalls after phone verification, click **Retry sign-in** in the main Siames window. This reopens YouTube in the same private window. **Cancel** or the window close button ends the attempt. After five minutes without a session, Siames closes the window and shows a timeout message.
 
 Siames doesn't read other browsers' cookie stores. It holds the YouTube session in memory until sign-out or quit. While each signed-in request runs, yt-dlp reads a temporary cookie file in your user profile. The app removes that file when the request ends. If Google declines the sign-in, close the window to continue as a guest.
 
@@ -62,4 +64,4 @@ node tests/ui.cjs
 cargo test --release --locked --features managed-tools -- --include-ignored
 ```
 
-The Node.js check exercises the interface and playlist queue. The media test downloads verified helper tools into a test cache on its first run, then uses a local silent clip to check MP4 and MP3 output with ffprobe. It does not contact YouTube. The build workflow also launches each release binary and waits for the interface to initialize.
+The Node.js check exercises the interface and playlist queue. The media test downloads verified helper tools into a test cache on its first run, then uses a local silent clip to check MP4 and MP3 output with ffprobe. It does not contact YouTube. The build workflow also launches each release binary and checks that a delayed test session closes an offline sign-in window without a page reload.
