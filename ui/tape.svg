@@ -1,0 +1,33 @@
+<svg class="art" viewBox="0 0 230 160" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <g id="spool" fill="#fff8e7" stroke="#242321" stroke-width="2.2">
+      <circle r="12"/>
+      <path d="M0-10v3M0 10V7M8.66-5l-2.6 1.5M-8.66 5l2.6-1.5M8.66 5l-2.6-1.5M-8.66-5l2.6 1.5" stroke-width="3"/>
+      <circle r="2.5" fill="#242321"/>
+    </g>
+    <g id="bolt" stroke="#272422" stroke-width="1.5"><circle r="3.3" fill="#fff1c7"/><path d="m-1 1 2-2"/></g>
+  </defs>
+  <g stroke="#26231f" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M23 79q-1-12-10-13 10-1 10-14 1 12 11 13-11 2-11 14Z" fill="#ffb446" stroke-width="2"/>
+    <path d="M205 104q-1-14-12-15 11-1 12-15 1 14 12 15-11 1-12 15Z" fill="#ff6544" stroke-width="2"/>
+    <path d="m49 35-6-11m17 7 1-12M39 45l-11-6m159 73 6 7m-16-1 2 10" fill="none" stroke-width="3"/>
+    <g transform="translate(115 81) rotate(-13) translate(-75 -50)">
+      <rect x="3" y="5" width="150" height="99" rx="10" fill="#292724" stroke-width="3"/>
+      <rect width="150" height="99" rx="10" fill="#ffb641" stroke-width="3"/>
+      <rect x="10" y="10" width="130" height="60" rx="6" fill="#fff9e7" stroke-width="2.4"/>
+      <path d="M11 35h128v22H11z" fill="#fc5837" stroke="none"/>
+      <path d="M11 56h128v6H11z" fill="#ff9c42" stroke="none"/>
+      <path d="M11 62h128" stroke-width="1.5"/>
+      <path d="M39 21h88m-88 7h55" stroke-width="1.6"/>
+      <path d="M20 28 24 17l4 11m-7-3h6" stroke-width="2.4" fill="none"/>
+      <rect x="29" y="31" width="92" height="31" rx="15.5" fill="#2c2927" stroke-width="2"/>
+      <rect x="62" y="40" width="26" height="13" rx="2.5" fill="#fff8df" stroke-width="2"/>
+      <path d="M64 41v11m21-11v11" stroke-width="5"/>
+      <use href="#spool" x="45" y="46.5"/><use href="#spool" x="105" y="46.5"/>
+      <path d="M29 98l7-17q1-3 4-3h70q3 0 4 3l7 17Z" stroke-width="2.4" fill="#ffd372"/>
+      <g fill="#302a27"><circle cx="46" cy="89" r="3.2"/><circle cx="104" cy="89" r="3.2"/><circle cx="59" cy="85" r="2"/><circle cx="91" cy="85" r="2"/></g>
+      <use href="#bolt" x="9" y="89"/><use href="#bolt" x="141" y="89"/>
+      <path d="M19 78h8m-8 4h6m98-4h8m-6 4h6" stroke-width="1.8"/>
+    </g>
+  </g>
+</svg>

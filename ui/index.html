@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    />
+    <title>Siames</title>
+    <style>
+      /*styles*/
+    </style>
+  </head>
+  <body>
+    <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="history" viewBox="0 0 24 24">
+        <path d="M3 11a9 9 0 1 1 2.5 7M3 5v6h6M12 7v5l3 2" />
+      </symbol>
+      <symbol id="link" viewBox="0 0 24 24">
+        <path d="m10 14 4-4m-6 1-3 3a4.25 4.25 0 1 0 6 6l3-3m2-4 3-3a4.25 4.25 0 1 0-6-6l-3 3" />
+      </symbol>
+      <symbol id="video" viewBox="0 0 24 24">
+        <rect x="2" y="5" width="14" height="14" rx="3" />
+        <path d="m16 10 5-3q1-.5 1 .7v8.6q0 1.2-1 .7l-5-3z" />
+      </symbol>
+      <symbol id="audio" viewBox="0 0 24 24">
+        <path d="M2 10v4m4-8v12m4-15v18m4-14v10m4-12v14m4-9v4" />
+      </symbol>
+      <symbol id="folder" viewBox="0 0 24 24">
+        <path
+          d="M3 9V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v1M3 19V9h18a1 1 0 0 1 1 1l-1.6 8.4A2 2 0 0 1 18.5 20H5q-2 0-2-2"
+        />
+      </symbol>
+      <symbol id="download" viewBox="0 0 24 24">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+      </symbol>
+      <symbol id="clipboard" viewBox="0 0 24 24">
+        <rect x="8" y="3" width="8" height="5" rx="2" />
+        <path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+      </symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18" /></symbol>
+    </svg>
+    <main>
+      <header>
+        <div class="brand">
+          <svg viewBox="0 0 38 34" aria-hidden="true">
+            <rect x="1" y="2" width="36" height="24" rx="8" fill="currentColor" />
+            <path
+              d="M16 9 24 14 16 19Z"
+              fill="white"
+              stroke="white"
+              stroke-width="2.6"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M10 31h18"
+              stroke="currentColor"
+              stroke-width="4"
+              stroke-linecap="round"
+            /></svg
+          >Siames
+        </div>
+        <button id="account" class="secondary">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 21v-2a8 6 0 0 1 16 0v2" /></svg
+          ><span id="accountName">Sign in</span>
+        </button>
+        <button id="showHistory" class="secondary">
+          <svg><use href="#history" /></svg>History
+        </button>
+      </header>
+      <section class="hero">
+        <div>
+          <h1>YouTube downloader</h1>
+          <p>Save videos, playlists or just the audio.</p>
+        </div>
+        <!--art-->
+      </section>
+      <form>
+        <fieldset id="settings">
+          <div class="source">
+            <label for="url">YouTube link</label>
+            <select id="scope" aria-label="Download scope" hidden>
+              <option value="single">This video only</option>
+              <option value="playlist">Entire playlist</option>
+            </select>
+          </div>
+          <div id="urlBox" class="box">
+            <svg><use href="#link" /></svg>
+            <input
+              id="url"
+              placeholder="Paste a video or playlist link"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+              maxlength="4096"
+              aria-describedby="message"
+            />
+            <button type="button" id="clear" aria-label="Clear link" hidden>
+              <svg><use href="#close" /></svg>
+            </button>
+            <button type="button" id="paste" class="secondary">
+              <svg><use href="#clipboard" /></svg>Paste
+            </button>
+          </div>
+          <fieldset class="formats">
+            <legend>Format</legend>
+            <div class="options">
+              <label class="box"
+                ><svg><use href="#video" /></svg><span>Video<small>MP4</small></span
+                ><input type="radio" name="format" value="video" checked
+              /></label>
+              <label class="box"
+                ><svg><use href="#audio" /></svg><span>Audio<small>MP3</small></span
+                ><input type="radio" name="format" value="audio"
+              /></label>
+            </div>
+          </fieldset>
+          <div class="location">
+            <span>Save to</span>
+            <svg><use href="#folder" /></svg>
+            <strong id="destination">Downloads</strong>
+            <button id="change" type="button">Change</button>
+          </div>
+        </fieldset>
+        <button id="go">
+          <svg><use href="#download" /></svg><span id="goText">Download</span>
+        </button>
+        <div id="working" hidden>
+          <div>
+            <div id="current" hidden></div>
+            <div id="status" role="status">Preparing download…</div>
+            <progress max="100"></progress>
+          </div>
+          <button type="button" class="secondary" id="cancel">Cancel</button>
+        </div>
+        <div class="feedback" role="status">
+          <span id="message"></span>
+          <button id="help" type="button" hidden>Sign in</button>
+          <button id="reveal" type="button" hidden>Show in Finder</button>
+        </div>
+      </form>
+    </main>
+    <dialog id="historyDialog">
+      <div class="dialogHeader">
+        <h2>Download history</h2>
+        <button aria-label="Close history" id="dismiss">
+          <svg><use href="#close" /></svg>
+        </button>
+      </div>
+      <p>Files saved during this session</p>
+      <div id="empty">
+        <svg><use href="#history" /></svg>No downloads yet
+      </div>
+      <ol></ol>
+    </dialog>
+    <dialog id="accountDialog" aria-labelledby="accountTitle">
+      <div class="dialogHeader">
+        <h2 id="accountTitle">Sign in to YouTube</h2>
+        <button id="closeAccount" aria-label="Close account">
+          <svg><use href="#close" /></svg>
+        </button>
+      </div>
+      <p>
+        Sign-in is optional. Google will open in a private window. Siames uses only the YouTube
+        session from that window until you sign out or quit.
+      </p>
+      <p>
+        YouTube may restrict accounts used for downloads. Signing in may not resolve a network rate
+        limit.
+      </p>
+      <div class="actions">
+        <button class="secondary" id="stayGuest">Cancel</button
+        ><button class="primary" id="login">Continue to Google</button>
+      </div>
+    </dialog>
+    <dialog id="playlist" aria-labelledby="listTitle">
+      <div class="dialogHeader">
+        <h2 id="listTitle" dir="auto">Playlist</h2>
+        <button id="closeList" aria-label="Close playlist">
+          <svg><use href="#close" /></svg>
+        </button>
+      </div>
+      <div class="selection">
+        <label><input type="checkbox" id="all" />Select all</label><span id="count"></span>
+      </div>
+      <div id="entries"></div>
+      <div class="actions">
+        <button class="secondary" id="back">Back</button
+        ><button class="primary" id="downloadList">Download selected</button>
+      </div>
+    </dialog>
+    <script>
+      /*script*/
+    </script>
+  </body>
+</html>
