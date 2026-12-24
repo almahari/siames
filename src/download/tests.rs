@@ -57,17 +57,20 @@ fn cancels_process_group_and_cleans_up() {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "Write-Output 'progress:avc1:42%'; Start-Sleep -Seconds 30",
+        "Write-Output 'progress:avc1|42|100|NA|10|6|42%'; Start-Sleep -Seconds 30",
     ]);
     #[cfg(unix)]
     let mut cmd = Command::new("/bin/sh");
     #[cfg(unix)]
-    cmd.args(["-c", "touch partial.mp4; echo progress:avc1:42%; sleep 30"]);
+    cmd.args([
+        "-c",
+        "touch partial.mp4; echo 'progress:avc1|42|100|NA|10|6|42%'; sleep 30",
+    ]);
     let cancel = std::sync::Arc::new(AtomicBool::new(false));
     let signal = cancel.clone();
     let start = std::time::Instant::now();
     let result = execute(cmd, Format::Video, dir.path(), &cancel, move |value| {
-        if value == Progress::Video(42.) {
+        if matches!(value, Progress::Video(t) if t.percent == Some(42.)) {
             signal.store(true, Ordering::Relaxed);
         }
     });
@@ -130,18 +133,24 @@ fn saves_mp4_and_mp3_with_real_tools() {
             {"format_id":"140", "url":Url::from_file_path(audio).unwrap().as_str(),
              "ext":"m4a", "vcodec":"none", "acodec":"mp4a.40.2"},
             {"format_id":"137", "url":Url::from_file_path(video).unwrap().as_str(),
-             "ext":"mp4", "vcodec":"avc1.640028", "acodec":"none"}
+             "ext":"mp4", "height":90, "vcodec":"avc1.640028", "acodec":"none"},
+            // Above the chosen cap. Selecting this stream would fail the test.
+            {"format_id":"399", "url":Url::from_file_path(dir.path().join("not-selected.mp4")).unwrap().as_str(),
+             "ext":"mp4", "height":1080, "vcodec":"av01.0.08M.08", "acodec":"none"}
         ]
     });
     let metadata = dir.path().join("fixture.info.json");
     fs::write(&metadata, info.to_string()).unwrap();
-    for format in [Format::Video, Format::Audio] {
+    let download = |format| {
         let (mut cmd, _file) = command(None).unwrap();
         cmd.args(["--enable-file-urls", "--load-info-json"])
             .arg(&metadata);
         configure(
             &mut cmd,
-            format,
+            Options {
+                format,
+                quality: Quality::P720,
+            },
             "https://www.youtube.com/watch?v=a_B-c012345",
             Some(3),
         );
@@ -158,10 +167,19 @@ fn saves_mp4_and_mp3_with_real_tools() {
                 .starts_with("003 - ")
         );
         let updates = receiver.into_iter().collect::<Vec<_>>();
-        assert!(updates.contains(&Progress::Audio(100.)), "{updates:?}");
+        assert!(
+            updates.iter().any(
+                |p| matches!(p, Progress::Audio(t) if t.percent==Some(100.) && t.bytes.is_some())
+            ),
+            "{updates:?}"
+        );
         if matches!(format, Format::Video) {
-            assert!(updates.contains(&Progress::Video(100.)), "{updates:?}");
+            assert!(updates.iter().any(|p| matches!(p, Progress::Video(t) if t.percent==Some(100.) && t.bytes.is_some())), "{updates:?}");
         }
+        assert!(
+            updates.contains(&Progress::Title("Offline test".into())),
+            "{updates:?}"
+        );
         assert!(updates.contains(&Progress::Processing), "{updates:?}");
         let probe = Command::new("ffprobe")
             .env("PATH", tool_path())
@@ -185,7 +203,11 @@ fn saves_mp4_and_mp3_with_real_tools() {
             ),
             Format::Audio => assert_eq!(codecs.trim(), "mp3"),
         }
-    }
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| download(Format::Video));
+        scope.spawn(|| download(Format::Audio));
+    });
     assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
 }
 
@@ -233,9 +255,52 @@ fn playlist_links_are_canonical_and_separate_from_video_links() {
 fn no_browser_import_and_numbered_playlist_files() {
     let url = video_url("youtu.be/a_B-c012345").unwrap();
     let mut cmd = Command::new("yt-dlp");
-    configure(&mut cmd, Format::Audio, &url, Some(7));
+    configure(
+        &mut cmd,
+        Options {
+            format: Format::Audio,
+            quality: Quality::Best,
+        },
+        &url,
+        Some(7),
+    );
     let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
     assert!(!args.contains(&"--cookies-from-browser"));
     assert!(args.iter().any(|a| a.starts_with("007 - ")));
     assert!(args.contains(&"--no-playlist"));
+}
+
+#[test]
+fn quality_caps_apply_to_every_fallback() {
+    for cap in ["360", "720", "1080", "1440", "2160"] {
+        let q: Quality = serde_json::from_value(json!(cap)).unwrap();
+        assert!(
+            q.selector()
+                .split('/')
+                .all(|part| part.contains(&format!("[height<={cap}]")))
+        );
+    }
+    assert!(!Quality::Best.selector().contains("height"));
+    assert!(serde_json::from_value::<Quality>(json!("720]/b")).is_err());
+}
+
+#[test]
+fn parses_partial_and_estimated_progress() {
+    let Some(Progress::Audio(t)) = parse_progress("progress:none|2048|NA|4096.0|1024.5|1.5| 50.0%")
+    else {
+        panic!()
+    };
+    assert_eq!(
+        (t.bytes, t.total, t.speed, t.eta, t.percent),
+        (Some(2048), Some(4096), Some(1024.5), Some(2), Some(50.))
+    );
+    assert!(t.estimated);
+    let Some(Progress::Video(t)) = parse_progress("progress:avc1|12|NA|NA|NaN|NA|NA") else {
+        panic!()
+    };
+    assert_eq!(
+        (t.bytes, t.total, t.speed, t.eta, t.percent),
+        (Some(12), None, None, None, None)
+    );
+    assert!(parse_progress("progress:broken").is_none());
 }

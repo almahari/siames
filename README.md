@@ -17,21 +17,34 @@ On the first download or playlist preview, the app fetches yt-dlp, FFmpeg, ffpro
 
 ## Use the app
 
-1. Paste a YouTube link with **Paste**, **Ctrl+V** or **Command+V**. Standard watch links, Shorts and youtu.be links work.
-2. Choose **Video (MP4)** or **Audio (MP3)**. Use **Change** to save somewhere other than Downloads.
-3. Click **Download**. When the file is ready, click **Show in Explorer** or **Show in Finder**.
-
-Video and audio streams can download separately. The percentage shows progress for the current stream. **Cancel** stops the job and removes its temporary files. If a file already exists, Siames adds a number to the new filename. **History** lists files saved in the current session.
+1. Paste a video link or a batch of links separated by spaces or line breaks. **Shift+Enter** inserts a line break. **Enter** submits the form.
+2. Choose **Video (MP4)** or **Audio (MP3)**. For video, select **Best available**, **4K (2160p)**, **1440p**, **1080p**, **720p** or **360p**. Siames selects the highest compatible video up to the chosen height. A stream that only exists above that limit requires a higher setting.
+3. Choose the destination with **Change**, then click **Download** or **Add to queue**. When a file is ready, click **Show in Explorer** or **Show in Finder**.
 
 Use links to content you're authorized to save.
 
+## Manage downloads
+
+Two jobs can run at once. Each keeps the format, quality and folder chosen when it was added. You can paste more links or review another playlist while downloads run. Each row shows the current stream's percentage, bytes transferred, total size, speed and estimated time remaining when available. A ≈ marks an estimated total. Video and audio streams can download separately before merging.
+
+- **Pause queue** lets active jobs finish and holds the remaining jobs until **Resume queue**.
+- **Cancel** stops one item and removes temporary files. **Cancel all** clears the queue and stops active jobs.
+- **Retry** reuses a failed item's settings. If YouTube requests verification or rate-limits requests, the queue pauses automatically. Retry the failed items and resume the queue when ready.
+- **History** lists files saved in this session. Existing files are preserved by numbering new copies. Quitting clears the queue.
+
 ## Download a playlist
 
-Paste a YouTube playlist link and choose MP4 or MP3. For a watch link with a playlist ID, use the menu beside **YouTube link** to switch from **This video only** to **Entire playlist**.
+Paste one playlist at a time and choose MP4 or MP3. For a watch link with a playlist ID, use the menu beside **YouTube links** to switch from **This video only** to **Entire playlist**.
 
-Click **Review playlist** to load titles and durations. Clear **Select all** to pick individual videos. The download button shows how many files will be saved. Siames downloads them one at a time into the selected folder. Filenames start with each video's original playlist position. Unavailable entries are skipped.
+Click **Review playlist** to load titles and durations. Clear **Select all** to pick individual videos. Selected videos join the same queue as single links. Filenames start with each video's original playlist position. Unavailable entries are skipped. Completed files stay in place if you cancel. Editing the URL, signing out or quitting clears the current playlist selection.
 
-If you cancel or YouTube blocks a request, completed files stay in place. Click **Review playlist** again to continue with the remaining selection. Editing the URL, signing out or quitting clears the selection.
+## Update Siames
+
+Starting with v0.2.0, packaged releases check the [latest stable GitHub release](https://github.com/almahari/siames/releases/latest) at launch. Install v0.2.0 manually if you have an older version.
+
+Open **App updates** beside **History** to check again, install an available update or turn on **Automatically install future updates**. Automatic installation is off by default. Siames waits until the download queue, playlist preview and sign-in are idle before it starts installing. Reopen Siames to use the updated version.
+
+The updater requests release metadata from GitHub and downloads the matching platform asset over HTTPS. It checks the file size and SHA-256 digest against GitHub's release metadata. This relies on the GitHub repository and release account. It does not provide a separate publisher signature. The app folder must be writable. macOS updates require the packaged app bundle. Builds without the `managed-tools` feature omit the updater.
 
 ## Optional YouTube sign-in
 
@@ -64,4 +77,4 @@ node tests/ui.cjs
 cargo test --release --locked --features managed-tools -- --include-ignored
 ```
 
-The Node.js check exercises the interface and playlist queue. The media test downloads verified helper tools into a test cache on its first run, then uses a local silent clip to check MP4 and MP3 output with ffprobe. It does not contact YouTube. The build workflow also launches each release binary and checks that a delayed test session closes an offline sign-in window without a page reload.
+The Node.js check covers queue controls, sign-in and updates. Rust tests cover scheduling, transfer data, quality limits and update verification. The media test downloads verified helper tools into a test cache on its first run, then uses a local silent clip to check concurrent MP4 and MP3 output with ffprobe. It does not contact YouTube. The build workflow also launches each release binary and checks that a delayed test session closes an offline sign-in window without a page reload.

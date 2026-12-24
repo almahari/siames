@@ -9,7 +9,15 @@ const historyDialog = $('#historyDialog');
 let connected = false;
 let playlist = null;
 let choices = [];
-let queue = null;
+const jobs = new Map();
+let nextId = 1;
+let paused = false;
+const quality = $('#quality');
+const format = () => $('input[name="format"]:checked').value;
+const links = () => link.value.trim().split(/\s+/).filter(Boolean);
+$('.formats').onchange = () => {
+  quality.disabled = format() === 'audio';
+};
 let cancelling = false;
 
 function feedback(message = '', problem = false) {
@@ -26,7 +34,6 @@ function busy(value, status = 'Preparing download…') {
   $('#account').disabled = value;
   $('#go').hidden = value;
   $('#working').hidden = !value;
-  $('#current').hidden = true;
   $('#cancel').disabled = false;
   $('#retryLogin').hidden = true;
   $('#status').textContent = status;
@@ -35,7 +42,15 @@ function busy(value, status = 'Preparing download…') {
 }
 
 function updateAction() {
-  $('#goText').textContent = scope.value === 'playlist' ? 'Review playlist' : 'Download';
+  const n = links().length;
+  $('#goText').textContent =
+    scope.value === 'playlist'
+      ? 'Review playlist'
+      : n > 1
+        ? 'Add ' + n + ' to queue'
+        : jobs.size
+          ? 'Add to queue'
+          : 'Download';
 }
 
 function edit() {
@@ -51,6 +66,8 @@ function edit() {
     direct = url.pathname.replace(/\/+$/, '') === '/playlist';
     mixed = !direct && !!url.searchParams.get('list');
   } catch {}
+  if (links().length > 1) direct = mixed = false;
+  link.rows = Math.min(3, Math.max(1, link.value.split('\n').length));
   scope.hidden = !mixed;
   scope.value = direct ? 'playlist' : 'single';
   updateAction();
@@ -61,6 +78,12 @@ scope.onchange = () => {
   updateAction();
 };
 link.oninput = edit;
+link.onkeydown = (event) => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    $('form').requestSubmit();
+  }
+};
 $('#clear').onclick = () => {
   link.value = '';
   edit();
@@ -100,8 +123,14 @@ $('form').onsubmit = (event) => {
     busy(true, 'Loading playlist…');
     request('preview', { link: link.value });
   } else {
-    busy(true);
-    request('download', { link: link.value, format: $('input[name="format"]:checked').value });
+    const urls = links();
+    if (!urls.length) return window.receive({ invalid: 'Paste a YouTube link first.' });
+    for (const url of urls) enqueue(url);
+    queueSummary();
+    if (urls.length > 1) {
+      link.value = '';
+      edit();
+    }
   }
 };
 
@@ -174,36 +203,15 @@ $('#downloadList').onclick = () => {
   if (!items.length) return;
   list.close();
   feedback();
-  queue = {
-    items,
-    cursor: 0,
-    saved: 0,
-    skipped: 0,
-    format: $('input[name="format"]:checked').value,
-  };
-  nextItem();
+  for (const index of items) {
+    const entry = playlist.entries[index];
+    const box = choices[index];
+    box.checked = false;
+    box.disabled = true;
+    enqueue(link.value, index, entry.position + ' · ' + entry.title, box);
+  }
+  queueSummary();
 };
-
-function nextItem() {
-  busy(true);
-  const index = queue.items[queue.cursor];
-  $('#current').hidden = false;
-  $('#current').textContent =
-    queue.cursor + 1 + ' of ' + queue.items.length + ' · ' + playlist.entries[index].title;
-  request('download', { link: link.value, format: queue.format, index });
-}
-
-function endQueue(reason = '', problem = false) {
-  const summary =
-    queue.saved +
-    ' of ' +
-    queue.items.length +
-    ' saved' +
-    (queue.skipped ? ' · ' + queue.skipped + ' unavailable' : '');
-  queue = null;
-  busy(false);
-  feedback(summary + (reason ? '. ' + reason : ''), problem);
-}
 
 function addHistory(name, index) {
   const reveal = () => {
@@ -222,51 +230,207 @@ function addHistory(name, index) {
   $('ol').prepend(row);
 }
 
-function itemFinished(data) {
-  if (data.saved) {
-    addHistory(data.saved, data.index);
-    choices[queue.items[queue.cursor]].checked = false;
-    queue.saved++;
-  } else if (data.unavailable) {
-    queue.skipped++;
+function enqueue(url, index, title, box) {
+  const id = nextId++;
+  const audio = format() === 'audio';
+  const row = document.createElement('div');
+  row.className = 'job';
+  const details = document.createElement('div');
+  const name = document.createElement('strong');
+  const label = audio
+    ? 'MP3'
+    : 'MP4 · ' + (quality.value === 'best' ? 'Best' : quality.value + 'p');
+  name.textContent = label + '  ·  ' + (title || url);
+  name.title = name.textContent + ' → ' + $('#destination').title;
+  const stats = document.createElement('div');
+  stats.textContent = 'Queued';
+  const bar = document.createElement('progress');
+  bar.max = 100;
+  bar.hidden = true;
+  bar.setAttribute('aria-label', name.textContent);
+  details.append(name, stats, bar);
+  const retry = document.createElement('button');
+  retry.textContent = 'Retry';
+  retry.hidden = true;
+  const cancel = document.createElement('button');
+  cancel.textContent = 'Cancel';
+  const job = { row, box, name, label, stats, bar, retry, cancel, state: 'queued' };
+  cancel.onclick = () => {
+    cancel.disabled = retry.disabled = true;
+    job.state = 'cancelling';
+    stats.textContent = 'Cancelling…';
+    request('canceljob', { id });
+  };
+  retry.onclick = () => {
+    job.state = 'queued';
+    row.classList.remove('failed');
+    retry.hidden = true;
+    cancel.textContent = 'Cancel';
+    stats.textContent = 'Queued';
+    request('retry', { id });
+    queueSummary();
+  };
+  row.append(details, retry, cancel);
+  $('#jobs').append(row);
+  jobs.set(id, job);
+  request('download', { id, link: url, format: format(), quality: quality.value, index });
+}
+
+function queueSummary() {
+  const items = [...jobs.values()];
+  const active = items.filter((job) => job.state === 'running').length;
+  const waiting = items.filter((job) => job.state === 'queued').length;
+  const failed = items.filter((job) => job.state === 'failed').length;
+  $('#queue').hidden = !items.length && !paused;
+  $('.hero').hidden = !$('#queue').hidden;
+  $('#queueCount').textContent = [
+    active + ' active',
+    waiting + ' queued',
+    failed && failed + ' failed',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  $('#pause').textContent = paused ? 'Resume queue' : 'Pause queue';
+  $('#hold').hidden = !paused;
+  $('#stopAll').disabled = !items.length;
+  updateAction();
+}
+
+$('#pause').onclick = () => request('pause', { paused: !paused });
+$('#stopAll').onclick = () => {
+  for (const job of jobs.values()) if (!job.cancel.disabled) job.cancel.onclick();
+  if (paused) request('pause', { paused: false });
+};
+
+function size(bytes) {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  let i = 0;
+  while (bytes >= 1024 && i < units.length - 1) {
+    bytes /= 1024;
+    i++;
   }
-  if (data.cancelled || cancelling) return endQueue('Download cancelled.');
-  if (data.invalid || (data.error && !data.unavailable)) {
-    endQueue(data.invalid || data.error, true);
-    $('#help').hidden = connected || !data.verification;
+  return bytes.toFixed(i ? 1 : 0) + ' ' + units[i];
+}
+
+function progress(job, data) {
+  if (data.title != null) {
+    if (!job.box) job.name.textContent = job.label + ' · ' + data.title;
     return;
   }
-  if (++queue.cursor < queue.items.length) nextItem();
-  else endQueue();
+  const { stats, bar } = job;
+  bar.hidden = false;
+  bar.removeAttribute('value');
+  if (data.setup) return (stats.textContent = 'Setting up ' + data.setup + '…');
+  if (data === 'processing') return (stats.textContent = 'Finishing file…');
+  const t = data.video || data.audio;
+  const parts = [data.video ? 'Video' : 'Audio'];
+  if (t.percent != null) {
+    bar.value = t.percent;
+    parts.push(Math.floor(t.percent) + '%');
+  }
+  if (t.bytes != null)
+    parts.push(size(t.bytes) + (t.total ? ' / ' + (t.estimated ? '≈' : '') + size(t.total) : ''));
+  if (t.speed != null) parts.push(size(t.speed) + '/s');
+  if (t.eta != null) parts.push('ETA ' + (duration(t.eta) || '0:00'));
+  stats.textContent = parts.join(' · ');
+}
+
+function jobEvent(data) {
+  const job = jobs.get(data.job);
+  if (!job) return;
+  if (data.progress || data.started) {
+    if (job.state === 'cancelling') return;
+    if (data.progress) return progress(job, data.progress);
+    job.state = 'running';
+    job.stats.textContent = 'Preparing download…';
+    job.bar.hidden = false;
+    job.bar.removeAttribute('value');
+  } else if (data.error || data.invalid) {
+    job.state = 'failed';
+    job.row.classList.add('failed');
+    job.bar.hidden = true;
+    job.stats.textContent = data.error || data.invalid;
+    job.retry.hidden = !!data.invalid;
+    job.cancel.textContent = 'Remove';
+    if (data.verification && !$('#settings').disabled) {
+      feedback('YouTube requested verification or limited requests. Resume when ready.', true);
+      $('#help').hidden = connected;
+    }
+  } else if (data.saved || data.cancelled) {
+    if (job.box) {
+      job.box.disabled = false;
+      job.box.checked = !data.saved;
+      selection();
+    }
+    jobs.delete(data.job);
+    job.row.remove();
+    if (data.saved) {
+      addHistory(data.saved, data.index);
+      if (!$('#settings').disabled && !paused) {
+        feedback('Saved ' + data.saved);
+        $('#reveal').hidden = false;
+      }
+    }
+  }
+  queueSummary();
+}
+
+$('#updates').onclick = () => $('#updateDialog').showModal();
+$('#closeUpdates').onclick = () => $('#updateDialog').close();
+$('#checkUpdates').onclick = () => request('checkupdates');
+$('#installUpdate').onclick = () => request('installupdate');
+$('#autoInstall').onchange = () => request('autoinstall', { enabled: $('#autoInstall').checked });
+
+function updateStatus(data) {
+  $('#updates').hidden = false;
+  if (data.version) $('#version').textContent = 'Siames v' + data.version;
+  if ('auto' in data) $('#autoInstall').checked = data.auto;
+  if (data.update === 'preference') {
+    $('#updateStatus').textContent = 'Couldn’t save your update preference.';
+    return;
+  }
+  const messages = {
+    checking: 'Checking for updates…',
+    current: 'Siames is up to date.',
+    available: 'Siames v' + data.latest + ' is available.',
+    waiting: 'Waiting for downloads and sign-in to finish…',
+    installing: 'Downloading and verifying the update…',
+    installed: 'Update installed. Close and reopen Siames to use it.',
+    error: data.reason,
+  };
+  const badge = $('#updateLabel');
+  badge.hidden = !['available', 'waiting', 'installing', 'installed'].includes(data.update);
+  badge.textContent =
+    data.update === 'installed'
+      ? 'Installed'
+      : data.update === 'available'
+        ? 'Update'
+        : 'Updating…';
+  $('#updateStatus').textContent = messages[data.update];
+  $('#checkUpdates').disabled = !['available', 'current', 'error'].includes(data.update);
+  $('#installUpdate').hidden = data.update !== 'available';
 }
 
 window.receive = (data) => {
+  if (data.update) return updateStatus(data);
+  if (data.job != null) return jobEvent(data);
+  if ('paused' in data) {
+    paused = data.paused;
+    return queueSummary();
+  }
   if (data.folder) {
     $('#destination').title = data.folder;
-    $('#destination').textContent = data.folder.split('/').pop() || '/';
+    $('#destination').textContent = data.folder.split(/[\\/]/).pop() || '/';
     feedback();
   } else if ('paste' in data) {
     link.value = data.paste;
     edit();
     link.focus();
-  } else if ('progress' in data) {
-    if (cancelling) return;
-    if (data.progress.setup) {
+  } else if (data.progress?.setup) {
+    if (!cancelling)
       $('#status').textContent = 'First-time setup · Downloading ' + data.progress.setup + '…';
-      meter.removeAttribute('value');
-    } else if (data.progress === 'processing') {
-      $('#status').textContent = 'Finishing file…';
-      meter.removeAttribute('value');
-    } else {
-      const stream = 'audio' in data.progress ? 'audio' : 'video';
-      const percent = data.progress[stream];
-      $('#status').textContent = 'Downloading ' + stream + ' · ' + Math.floor(percent) + '%';
-      meter.value = percent;
-    }
   } else if (data.missing) {
     feedback(data.missing, true);
-  } else if (queue) {
-    itemFinished(data);
   } else {
     busy(false);
     if ('connected' in data) {
@@ -292,10 +456,6 @@ window.receive = (data) => {
     } else if (data.error) {
       feedback(data.error, true);
       $('#help').hidden = connected || !data.verification;
-    } else if (data.saved) {
-      feedback('Download complete');
-      addHistory(data.saved, data.index);
-      $('#reveal').hidden = false;
     } else if (data.cancelled) feedback('Download cancelled');
   }
 };

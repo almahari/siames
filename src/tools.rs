@@ -115,6 +115,17 @@ fn install(package: &Package, archive: &Path, dest: &Path) -> io::Result<()> {
 }
 
 pub fn ensure(cancel: &AtomicBool, update: impl Fn(&'static str)) -> Result<(), Failure> {
+    // Concurrent workers share one first-run download of the managed tools.
+    static SETUP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = loop {
+        match SETUP.try_lock() {
+            Ok(guard) => break guard,
+            Err(std::sync::TryLockError::WouldBlock) if !cancel.load(Ordering::Relaxed) => {
+                std::thread::sleep(std::time::Duration::from_millis(100))
+            }
+            Err(_) => return Err("Setup interrupted. Retry the download.".into()),
+        }
+    };
     let dest = directory().ok_or("Couldn’t find the local app data directory.")?;
     fs::create_dir_all(&dest).map_err(|e| format!("Can’t create the tools folder. {e}"))?;
     for package in PACKAGES {

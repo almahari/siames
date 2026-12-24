@@ -3,13 +3,16 @@
 mod platform;
 #[cfg(feature = "managed-tools")]
 mod tools;
+#[cfg(feature = "managed-tools")]
+mod update;
 #[cfg(target_os = "macos")]
 use tao::platform::macos::WindowBuilderExtMacOS;
 mod download;
 mod playlist;
+mod queue;
 mod session;
 
-use download::Format;
+use download::Options;
 use playlist::Playlist;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -35,11 +38,30 @@ use wry::{WebView, WebViewBuilder};
 #[serde(tag = "action", rename_all = "lowercase")]
 enum Action {
     Ready,
+    #[cfg(feature = "managed-tools")]
+    CheckUpdates,
+    #[cfg(feature = "managed-tools")]
+    InstallUpdate,
+    #[cfg(feature = "managed-tools")]
+    AutoInstall {
+        enabled: bool,
+    },
     Paste,
     Folder,
+    CancelJob {
+        id: u32,
+    },
+    Retry {
+        id: u32,
+    },
+    Pause {
+        paused: bool,
+    },
     Download {
+        id: u32,
         link: String,
-        format: Format,
+        #[serde(flatten)]
+        options: Options,
         index: Option<usize>,
     },
     Preview {
@@ -57,9 +79,13 @@ enum Action {
 #[derive(Debug)]
 enum Message {
     Quit,
+    #[cfg(feature = "managed-tools")]
+    Checked(Result<Option<update::Release>, &'static str>),
+    #[cfg(feature = "managed-tools")]
+    Installed(Result<(), &'static str>),
     Request(Action),
-    Progress(download::Progress),
-    Finished(Result<PathBuf, download::Failure>),
+    Progress(Option<u32>, download::Progress),
+    Finished(u32, Result<PathBuf, download::Failure>),
     Preview(Result<Playlist, download::Failure>),
 }
 
@@ -70,10 +96,11 @@ fn send(view: &WebView, data: Value) {
 fn prepare_tools(
     _proxy: &EventLoopProxy<Message>,
     _flag: &AtomicBool,
+    _job: Option<u32>,
 ) -> Result<(), download::Failure> {
     #[cfg(feature = "managed-tools")]
     tools::ensure(_flag, |name| {
-        let _ = _proxy.send_event(Message::Progress(download::Progress::Setup(name)));
+        let _ = _proxy.send_event(Message::Progress(_job, download::Progress::Setup(name)));
     })?;
     Ok(())
 }
@@ -85,13 +112,16 @@ struct App {
     playlist: Option<Playlist>,
     session: Option<Session>,
     login: Option<Login>,
-    running: Option<Arc<AtomicBool>>,
+    preview: Option<Arc<AtomicBool>>,
+    queue: queue::Queue,
+    #[cfg(feature = "managed-tools")]
+    updates: update::Updates,
     proxy: EventLoopProxy<Message>,
 }
 
 impl App {
     fn cancel(&self) {
-        if let Some(flag) = &self.running {
+        if let Some(flag) = &self.preview {
             flag.store(true, Ordering::Relaxed);
         }
     }
@@ -101,6 +131,7 @@ impl App {
             login.window.set_visible(false);
             drop(login);
             send(view, result);
+            self.pump(view);
         }
     }
 
@@ -120,9 +151,9 @@ impl App {
         }
     }
 
-    fn start(&mut self) -> Arc<AtomicBool> {
+    fn start_preview(&mut self) -> Arc<AtomicBool> {
         let flag = Arc::new(AtomicBool::new(false));
-        self.running = Some(flag.clone());
+        self.preview = Some(flag.clone());
         flag
     }
 
@@ -130,9 +161,26 @@ impl App {
         match msg {
             Message::Quit => {
                 self.closing = true;
+                self.queue.stop();
                 self.cancel();
             }
-            Message::Request(Action::Ready) => send(view, json!({"folder": self.folder})),
+            Message::Request(Action::Ready) => {
+                send(view, json!({"folder":self.folder}));
+                #[cfg(feature = "managed-tools")]
+                self.updates.check(self.proxy.clone(), view);
+            }
+            #[cfg(feature = "managed-tools")]
+            Message::Request(Action::CheckUpdates) => self.updates.check(self.proxy.clone(), view),
+            #[cfg(feature = "managed-tools")]
+            Message::Request(Action::InstallUpdate) => self.updates.request(view),
+            #[cfg(feature = "managed-tools")]
+            Message::Request(Action::AutoInstall { enabled }) => {
+                self.updates.set_auto(enabled, view)
+            }
+            #[cfg(feature = "managed-tools")]
+            Message::Checked(result) => self.updates.checked(result, view),
+            #[cfg(feature = "managed-tools")]
+            Message::Installed(result) => self.updates.finished(result, view),
             Message::Request(Action::Cancel) => {
                 self.cancel();
                 self.close_login(view, json!({"loginClosed": true}));
@@ -147,7 +195,17 @@ impl App {
                     );
                 }
             }
-            Message::Request(_) if self.running.is_some() => {}
+            Message::Request(Action::CancelJob { id }) => {
+                if self.queue.cancel(id) {
+                    send(view, json!({"job":id,"cancelled":true}));
+                }
+            }
+            Message::Request(Action::Pause { paused }) => {
+                self.queue.paused = paused;
+                send(view, json!({"paused":paused}));
+            }
+            Message::Request(Action::Retry { id }) => self.queue.retry(id),
+            Message::Request(_) if self.preview.is_some() => {}
             Message::Request(Action::Paste) => {
                 match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
                     Ok(text) => send(view, json!({"paste": text.trim()})),
@@ -198,18 +256,18 @@ impl App {
                     );
                 };
                 self.playlist = None;
-                let flag = self.start();
+                let flag = self.start_preview();
                 let session = self.session.clone();
                 let proxy = self.proxy.clone();
                 thread::spawn(move || {
-                    let result = prepare_tools(&proxy, &flag)
+                    let result = prepare_tools(&proxy, &flag, None)
                         .and_then(|()| Playlist::load(url, session.as_ref(), &flag));
                     let _ = proxy.send_event(Message::Preview(result));
                 });
             }
             Message::Preview(result) => {
                 if self
-                    .running
+                    .preview
                     .take()
                     .is_some_and(|flag| flag.load(Ordering::Relaxed))
                 {
@@ -224,8 +282,9 @@ impl App {
                 }
             }
             Message::Request(Action::Download {
+                id,
                 link,
-                format,
+                options,
                 index,
             }) => {
                 let (url, position) = if let Some(index) = index {
@@ -235,57 +294,79 @@ impl App {
                     let Some((url, number)) = item else {
                         return send(
                             view,
-                            json!({"error":"Reopen the playlist and choose a valid video."}),
+                            json!({"job":id,"invalid":"Reopen the playlist and choose a valid video."}),
                         );
                     };
                     (url, Some(number))
                 } else {
                     match download::video_url(&link) {
                         Ok(url) => (url, None),
-                        Err(reason) => return send(view, json!({"invalid":reason})),
+                        Err(reason) => return send(view, json!({"job":id,"invalid":reason})),
                     }
                 };
-                let session = self.session.clone();
-                let flag = self.start();
-                let proxy = self.proxy.clone();
-                let updates = self.proxy.clone();
-                let folder = self.folder.clone();
-                thread::spawn(move || {
-                    let result = prepare_tools(&proxy, &flag).and_then(|()| {
-                        download::run(
-                            &url,
-                            format,
-                            &folder,
-                            position,
-                            session.as_ref(),
-                            &flag,
-                            move |pct| {
-                                let _ = updates.send_event(Message::Progress(pct));
-                            },
-                        )
-                    });
-                    let _ = proxy.send_event(Message::Finished(result));
+                self.queue.add(queue::Job {
+                    id,
+                    url,
+                    options,
+                    position,
+                    folder: self.folder.clone(),
                 });
             }
-            Message::Progress(update) => send(view, json!({"progress": update})),
-            Message::Finished(result) => {
-                let cancelled = self
-                    .running
-                    .take()
-                    .is_some_and(|flag| flag.load(Ordering::Relaxed));
-                match result {
+            Message::Progress(job, update) => send(view, json!({"job":job,"progress":update})),
+            Message::Finished(id, result) => {
+                let cancelled = self.queue.finish(id, result.is_err());
+                let mut data = match result {
                     Ok(path) => {
-                        send(
-                            view,
-                            json!({"saved": path.file_name().unwrap().to_string_lossy(),
-                                         "index": self.history.len()}),
-                        );
+                        let data = json!({"saved":path.file_name().unwrap().to_string_lossy(),"index":self.history.len()});
                         self.history.push(path);
+                        data
                     }
-                    Err(_) if cancelled => send(view, json!({"cancelled": true})),
-                    Err(reason) => send(view, json!(reason)),
-                }
+                    Err(_) if cancelled => json!({"cancelled":true}),
+                    Err(reason) => {
+                        if reason.verification {
+                            self.queue.paused = true;
+                            send(view, json!({"paused":true}));
+                        }
+                        json!(reason)
+                    }
+                };
+                data["job"] = json!(id);
+                send(view, data);
             }
+        }
+        self.pump(view);
+    }
+
+    fn pump(&mut self, view: &WebView) {
+        if self.closing || self.login.is_some() {
+            return;
+        }
+        #[cfg(feature = "managed-tools")]
+        if self.preview.is_none() && !self.queue.busy() {
+            self.updates.start_if_ready(&self.proxy, view);
+        }
+        while let Some((job, flag)) = self.queue.start() {
+            let id = job.id;
+            let proxy = self.proxy.clone();
+            let session = self.session.clone();
+            send(view, json!({"job":id,"started":true}));
+            thread::spawn(move || {
+                let updates = proxy.clone();
+                let result = prepare_tools(&proxy, &flag, Some(id)).and_then(|()| {
+                    download::run(
+                        &job.url,
+                        job.options,
+                        &job.folder,
+                        job.position,
+                        session.as_ref(),
+                        &flag,
+                        move |p| {
+                            let _ = updates.send_event(Message::Progress(Some(id), p));
+                        },
+                    )
+                });
+                let _ = proxy.send_event(Message::Finished(id, result));
+            });
         }
     }
 }
@@ -357,7 +438,7 @@ fn launch(smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
         .with_titlebar_transparent(true)
         .with_fullsize_content_view(true);
     let window = builder
-        .with_inner_size(LogicalSize::new(690., 650.))
+        .with_inner_size(LogicalSize::new(740., 780.))
         .with_min_inner_size(LogicalSize::new(540., 590.))
         .build(&events)?;
     let mut app = App {
@@ -369,7 +450,10 @@ fn launch(smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
         session: None,
         playlist: None,
         login: None,
-        running: None,
+        preview: None,
+        queue: queue::Queue::default(),
+        #[cfg(feature = "managed-tools")]
+        updates: update::Updates::default(),
         proxy: events.create_proxy(),
     };
     let proxy = events.create_proxy();
@@ -472,9 +556,34 @@ fn launch(smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
         }
         if app.closing {
             window.set_visible(false);
-            if app.running.is_none() {
+            #[cfg(feature = "managed-tools")]
+            if app.updates.stopping() {
+                return;
+            }
+            if app.preview.is_none() && !app.queue.busy() {
                 *control = ControlFlow::Exit;
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_queue_request_with_quality() {
+        let request = r#"{"action":"download","id":7,"link":"https://youtu.be/a_B-c012345","format":"video","quality":"1440"}"#;
+        let Action::Download {
+            id, options, index, ..
+        } = serde_json::from_str(request).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (id, index, options.quality),
+            (7, None, download::Quality::P1440)
+        );
+        assert!(serde_json::from_str::<Action>(&request.replace("1440", "unexpected")).is_err());
+    }
 }

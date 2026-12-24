@@ -20,6 +20,47 @@ pub enum Format {
     Audio,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq)]
+pub enum Quality {
+    #[default]
+    #[serde(rename = "best")]
+    Best,
+    #[serde(rename = "360")]
+    P360,
+    #[serde(rename = "720")]
+    P720,
+    #[serde(rename = "1080")]
+    P1080,
+    #[serde(rename = "1440")]
+    P1440,
+    #[serde(rename = "2160")]
+    P2160,
+}
+
+impl Quality {
+    fn selector(self) -> String {
+        let limit = match self {
+            Self::Best => "",
+            Self::P360 => "[height<=360]",
+            Self::P720 => "[height<=720]",
+            Self::P1080 => "[height<=1080]",
+            Self::P1440 => "[height<=1440]",
+            Self::P2160 => "[height<=2160]",
+        };
+        // Pick by resolution first, including VP9/AV1 for high-resolution streams.
+        format!(
+            "bv{limit}[vcodec~='^(avc|vp9|vp0|av01|h26|hev|hvc)']+ba[ext=m4a]/b[ext=mp4]{limit}/bv[ext=mp4]{limit}+ba"
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Options {
+    pub format: Format,
+    #[serde(default)]
+    pub quality: Quality,
+}
+
 impl Format {
     fn extension(self) -> &'static str {
         match self {
@@ -29,14 +70,61 @@ impl Format {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Progress {
-    Video(f32),
-    Audio(f32),
+    Title(String),
+    Video(Transfer),
+    Audio(Transfer),
     Processing,
     #[cfg(feature = "managed-tools")]
     Setup(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Transfer {
+    percent: Option<f64>,
+    bytes: Option<u64>,
+    total: Option<u64>,
+    estimated: bool,
+    speed: Option<f64>,
+    eta: Option<u64>,
+}
+
+fn parse_progress(line: &str) -> Option<Progress> {
+    if let Some(title) = line.strip_prefix("title:") {
+        return serde_json::from_str(title).ok().map(Progress::Title);
+    }
+    if line.starts_with("processing:") {
+        return Some(Progress::Processing);
+    }
+    let mut fields = line.strip_prefix("progress:")?.split('|');
+    let codec = fields.next()?;
+    let number = |s: &str| {
+        s.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.)
+    };
+    let bytes = fields.next()?.trim().parse::<u64>().ok();
+    let total = fields.next()?.trim().parse::<u64>().ok().filter(|v| *v > 0);
+    let estimate = number(fields.next()?).filter(|v| *v > 0.).map(|n| n as u64);
+    let speed = number(fields.next()?);
+    let eta = number(fields.next()?).map(|n| n.ceil() as u64);
+    let percent = number(fields.next()?.trim().trim_end_matches('%')).map(|n| n.min(100.));
+    let transfer = Transfer {
+        bytes,
+        total: total.or(estimate),
+        estimated: total.is_none() && estimate.is_some(),
+        speed,
+        eta,
+        percent,
+    };
+    Some(if codec == "none" {
+        Progress::Audio(transfer)
+    } else {
+        Progress::Video(transfer)
+    })
 }
 
 const BAD_LINK: &str = "Paste a YouTube video or playlist link.";
@@ -186,7 +274,7 @@ pub(crate) fn command(
     Ok((cmd, file))
 }
 
-fn configure(cmd: &mut Command, format: Format, url: &str, position: Option<usize>) {
+fn configure(cmd: &mut Command, options: Options, url: &str, position: Option<usize>) {
     let prefix = position.map(|n| format!("{n:03} - ")).unwrap_or_default();
     cmd.args([
         "--no-playlist",
@@ -196,7 +284,9 @@ fn configure(cmd: &mut Command, format: Format, url: &str, position: Option<usiz
         "--progress-delta",
         "0.25",
         "--progress-template",
-        "download:progress:%(info.vcodec)s:%(progress._percent_str)s",
+        "download:progress:%(info.vcodec)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s",
+        "--print",
+        "before_dl:title:%(title)j",
         "--print",
         "post_process:processing:%(id)s",
         "--match-filters",
@@ -204,10 +294,12 @@ fn configure(cmd: &mut Command, format: Format, url: &str, position: Option<usiz
         "--output",
         &format!("{prefix}%(title).54s [%(id)s].%(ext)s"),
     ]);
-    match format {
+    match options.format {
         Format::Video => cmd.args([
             "-f",
-            "bv[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/b[ext=mp4]/bv[ext=mp4]+ba[ext=m4a]",
+            &options.quality.selector(),
+            "-S",
+            "res,ext:mp4:m4a",
             "--merge-output-format",
             "mp4",
         ]),
@@ -334,7 +426,7 @@ fn publish(source: &Path, folder: &Path, ext: &str) -> io::Result<PathBuf> {
 
 pub fn run(
     url: &str,
-    format: Format,
+    options: Options,
     folder: &Path,
     position: Option<usize>,
     session: Option<&Session>,
@@ -342,8 +434,8 @@ pub fn run(
     progress: impl Fn(Progress) + Send + 'static,
 ) -> Result<PathBuf, Failure> {
     let (mut cmd, _file) = command(session)?;
-    configure(&mut cmd, format, url, position);
-    execute(cmd, format, folder, cancelled, progress)
+    configure(&mut cmd, options, url, position);
+    execute(cmd, options.format, folder, cancelled, progress)
 }
 
 fn execute(
@@ -359,18 +451,8 @@ fn execute(
         .map_err(|e| format!("Can’t write to this folder. Choose another folder. ({e})"))?;
     invoke(cmd, stage.path(), cancelled, move |stdout| {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if line.starts_with("processing:") {
-                progress(Progress::Processing);
-            } else if let Some(raw) = line.strip_prefix("progress:")
-                && let Some((codec, percent)) = raw.split_once(':')
-                && let Ok(value) = percent.trim().trim_end_matches('%').parse::<f32>()
-            {
-                let percent = value.clamp(0., 100.);
-                progress(if codec == "none" {
-                    Progress::Audio(percent)
-                } else {
-                    Progress::Video(percent)
-                });
+            if let Some(update) = parse_progress(&line) {
+                progress(update);
             }
         }
     })?;

@@ -2,7 +2,7 @@
   font:
     15px -apple-system,
     BlinkMacSystemFont,
-    "Segoe UI",
+    'Segoe UI',
     sans-serif;
   color: #252322;
   background: #faf9f6;
@@ -161,8 +161,8 @@ legend,
   box-shadow: 0 2px 3px #37291906;
 }
 #urlBox {
-  height: 56px;
-  padding: 0 10px 0 16px;
+  min-height: 56px;
+  padding: 8px 10px 8px 16px;
   margin: 10px 0 24px;
   gap: 11px;
 }
@@ -206,9 +206,9 @@ legend,
 }
 .options label {
   cursor: pointer;
-  gap: 14px;
-  padding: 0 19px;
-  height: 79px;
+  gap: 10px;
+  padding: 0 13px;
+  height: 67px;
   font-size: 17px;
 }
 .options label:hover {
@@ -384,9 +384,6 @@ li span {
   #urlBox {
     margin-bottom: 18px;
   }
-  .options label {
-    height: 72px;
-  }
 }
 #help {
   color: var(--link);
@@ -508,20 +505,161 @@ input[type='checkbox'] {
 #working > div {
   min-width: 0;
 }
-#current {
-  margin: 0 0 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#current:not([hidden]) + #status {
-  font-weight: 400;
-  color: var(--muted);
-  font-size: 13px;
-}
 .feedback {
   flex-wrap: wrap;
 }
 #message {
   flex: 1 1 230px;
+}
+#updates {
+  flex-shrink: 0;
+}
+.hero[hidden] + form {
+  margin-top: 24px;
+}
+textarea#url {
+  font: inherit;
+  color: inherit;
+  height: auto;
+  line-height: 23px;
+  resize: none;
+}
+.formatRow {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(145px, 1fr);
+  gap: 14px;
+}
+
+.quality select {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 0 12px;
+  color: inherit;
+  font: inherit;
+  height: 67px;
+  cursor: pointer;
+}
+.quality:has(:disabled) {
+  opacity: 0.5;
+}
+#queue {
+  margin: 18px 0 24px;
+}
+.queueHeader,
+.job {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.queueHeader h2 {
+  font-size: 20px;
+}
+#queueCount {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+#queue button {
+  font-size: 13px;
+  color: var(--link);
+  flex-shrink: 0;
+}
+#hold {
+  margin: 10px 0;
+  font-size: 14px;
+  color: var(--link);
+}
+#jobs {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 14px;
+  overflow: hidden;
+}
+#jobs:empty {
+  display: none;
+}
+.job {
+  padding: 14px 16px;
+}
+.job + .job {
+  border-top: 1px solid var(--line);
+}
+.job > div {
+  flex: 1;
+  min-width: 0;
+}
+.job strong {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+}
+.job > div > div {
+  font-size: 13px;
+  margin-top: 5px;
+  line-height: 1.4;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.job.failed > div > div {
+  color: #b82d19;
+}
+.job progress {
+  display: block;
+  height: 8px;
+}
+@media (max-width: 625px) {
+  .formatRow,
+  .options {
+    gap: 8px;
+  }
+  .options label {
+    padding: 0 10px;
+    font-size: 15px;
+  }
+  .options svg:not(.art) {
+    display: none;
+  }
+  .queueHeader {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+#updates {
+  margin-left: 10px;
+  padding: 8px 10px;
+}
+#updates:has(span:not([hidden])) {
+  color: var(--link);
+  border-color: #f5b7ac;
+}
+.auto {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 22px;
+}
+.auto input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+#updateStatus {
+  line-height: 1.5;
+}
+#checkUpdates:disabled {
+  opacity: 0.6;
+}
+@media (max-width: 610px) {
+  #account,
+  #showHistory {
+    padding-inline: 9px;
+  }
+  #updates:has(span:not([hidden])) svg {
+    display: none;
+  }
 }

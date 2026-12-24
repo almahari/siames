@@ -12,7 +12,7 @@
     </style>
   </head>
   <body>
-    <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+    <svg style="display: none" xmlns="http://www.w3.org/2000/svg">
       <symbol id="history" viewBox="0 0 24 24">
         <path d="M3 11a9 9 0 1 1 2.5 7M3 5v6h6M12 7v5l3 2" />
       </symbol>
@@ -69,6 +69,12 @@
         <button id="showHistory" class="secondary">
           <svg><use href="#history" /></svg>History
         </button>
+        <button id="updates" class="secondary" hidden title="App updates" aria-label="App updates">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 11a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 13a8 8 0 0 1-14 4l-2-2m0 5v-5h5" />
+          </svg>
+          <span id="updateLabel" hidden>Update</span>
+        </button>
       </header>
       <section class="hero">
         <div>
@@ -80,7 +86,7 @@
       <form>
         <fieldset id="settings">
           <div class="source">
-            <label for="url">YouTube link</label>
+            <label for="url">YouTube links</label>
             <select id="scope" aria-label="Download scope" hidden>
               <option value="single">This video only</option>
               <option value="playlist">Entire playlist</option>
@@ -88,15 +94,16 @@
           </div>
           <div id="urlBox" class="box">
             <svg><use href="#link" /></svg>
-            <input
+            <textarea
+              rows="1"
               id="url"
-              placeholder="Paste a video or playlist link"
+              placeholder="Paste video links or one playlist"
               autocomplete="off"
               autocorrect="off"
               spellcheck="false"
-              maxlength="4096"
+              maxlength="65536"
               aria-describedby="message"
-            />
+            ></textarea>
             <button type="button" id="clear" aria-label="Clear link" hidden>
               <svg><use href="#close" /></svg>
             </button>
@@ -104,19 +111,36 @@
               <svg><use href="#clipboard" /></svg>Paste
             </button>
           </div>
-          <fieldset class="formats">
-            <legend>Format</legend>
-            <div class="options">
-              <label class="box"
-                ><svg><use href="#video" /></svg><span>Video<small>MP4</small></span
-                ><input type="radio" name="format" value="video" checked
-              /></label>
-              <label class="box"
-                ><svg><use href="#audio" /></svg><span>Audio<small>MP3</small></span
-                ><input type="radio" name="format" value="audio"
-              /></label>
-            </div>
-          </fieldset>
+          <div class="formatRow">
+            <fieldset class="formats">
+              <legend>Format</legend>
+              <div class="options">
+                <label class="box"
+                  ><svg><use href="#video" /></svg><span>Video<small>MP4</small></span
+                  ><input type="radio" name="format" value="video" checked
+                /></label>
+                <label class="box"
+                  ><svg><use href="#audio" /></svg><span>Audio<small>MP3</small></span
+                  ><input type="radio" name="format" value="audio"
+                /></label>
+              </div>
+            </fieldset>
+            <label class="quality"
+              >Video quality
+              <select
+                id="quality"
+                class="box"
+                title="Highest available resolution up to your choice"
+              >
+                <option value="best">Best available</option>
+                <option value="2160">4K · 2160p</option>
+                <option value="1440">1440p</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="360">360p</option>
+              </select>
+            </label>
+          </div>
           <div class="location">
             <span>Save to</span>
             <svg><use href="#folder" /></svg>
@@ -129,7 +153,6 @@
         </button>
         <div id="working" hidden>
           <div>
-            <div id="current" hidden></div>
             <div id="status" role="status">Preparing download…</div>
             <progress max="100"></progress>
           </div>
@@ -142,7 +165,38 @@
           <button id="reveal" type="button" hidden>Show in Finder</button>
         </div>
       </form>
+      <section id="queue" hidden aria-label="Download queue">
+        <div class="queueHeader">
+          <h2>Queue</h2>
+          <span id="queueCount"></span>
+          <button id="pause" title="Active downloads will finish">Pause queue</button>
+          <button id="stopAll">Cancel all</button>
+        </div>
+        <div id="hold" hidden>Queue paused. Active downloads can finish.</div>
+        <div id="jobs"></div>
+      </section>
     </main>
+    <dialog id="updateDialog" aria-labelledby="updateTitle">
+      <div class="dialogHeader">
+        <h2 id="updateTitle">App updates</h2>
+        <button id="closeUpdates" aria-label="Close updates">
+          <svg><use href="#close" /></svg>
+        </button>
+      </div>
+      <p id="version"></p>
+      <div id="updateStatus" role="status"></div>
+      <label class="auto"
+        ><input type="checkbox" id="autoInstall" />Automatically install future updates</label
+      >
+      <p>
+        Siames checks GitHub at startup and verifies each download. Updates install when the queue
+        is idle and take effect the next time you open Siames.
+      </p>
+      <div class="actions">
+        <button class="secondary" id="checkUpdates">Check now</button>
+        <button class="primary" id="installUpdate" hidden>Install update</button>
+      </div>
+    </dialog>
     <dialog id="historyDialog">
       <div class="dialogHeader">
         <h2>Download history</h2>

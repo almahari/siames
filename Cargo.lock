@@ -2313,6 +2313,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "self-replace"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "609c5606d9d357b26e4ee1a7a01beac396628d0fa01ebbade2a09cefb88e65af"
+dependencies = [
+ "fastrand",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2420,13 +2431,15 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "siames"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "dirs",
  "libc",
  "muda",
  "rfd",
+ "self-replace",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
