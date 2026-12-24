@@ -355,12 +355,40 @@ fn launch(smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     let mut context = platform::web_context("Interface");
     #[cfg(windows)]
-    let builder = WebViewBuilder::new_with_web_context(&mut context);
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
+        // Give WebView2 a stable, app-owned origin for both navigation and IPC.
+        .with_custom_protocol("siames".into(), move |_, request| {
+            if request.uri().path() != "/" {
+                return wry::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new().into())
+                    .unwrap();
+            }
+            wry::http::Response::builder()
+                .header("Content-Type", "text/html; charset=utf-8")
+                .header("Cache-Control", "no-store")
+                .body(html.as_bytes().to_vec().into())
+                .unwrap()
+        })
+        .with_url("siames://localhost/")
+        .with_navigation_handler(|url| url == "http://siames.localhost/");
     #[cfg(target_os = "macos")]
-    let builder = WebViewBuilder::new();
-    let view = builder
+    let builder = WebViewBuilder::new()
         .with_html(html)
-        .with_navigation_handler(|url| url == "about:blank")
+        .with_navigation_handler(|url| url == "about:blank");
+    let view = builder
+        .with_on_page_load_handler(move |event, _| {
+            if smoke {
+                eprintln!(
+                    "Interface navigation {}",
+                    if matches!(event, wry::PageLoadEvent::Finished) {
+                        "finished"
+                    } else {
+                        "started"
+                    }
+                );
+            }
+        })
         .with_ipc_handler(move |req| {
             if let Ok(action) = serde_json::from_str(req.body()) {
                 let _ = proxy.send_event(Message::Request(action));
@@ -372,6 +400,9 @@ fn launch(smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
     let menu = menu(events.create_proxy())?;
     #[cfg(target_os = "macos")]
     menu.init_for_nsapp();
+    if smoke {
+        eprintln!("Window and webview created");
+    }
     events.run(move |event, target, control| {
         *control = ControlFlow::Wait;
         match event {
@@ -393,7 +424,8 @@ fn launch(smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
             }
             // CI waits for the actual frontend to initialize and send its first IPC message.
             Event::UserEvent(Message::Request(Action::Ready)) if smoke => {
-                *control = ControlFlow::Exit;
+                eprintln!("Interface ready");
+                app.closing = true;
             }
             Event::UserEvent(msg) => app.handle(msg, &view, target),
             _ => {}

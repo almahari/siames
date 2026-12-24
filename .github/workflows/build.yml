@@ -42,8 +42,11 @@ jobs:
           New-Item -ItemType Directory -Force dist/release | Out-Null
           $exe = "dist/release/Siames-Windows-x64.exe"
           Copy-Item target/release/siames.exe $exe
-          $app = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -PassThru
-          if (!$app.WaitForExit(60000)) { $app.Kill(); throw "WebView2 did not initialize" }
+          $log = Join-Path $env:RUNNER_TEMP "launch.log"
+          $app = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -RedirectStandardError $log -PassThru
+          $finished = $app.WaitForExit(60000)
+          Get-Content $log
+          if (!$finished) { $app.Kill(); throw "WebView2 did not initialize" }
           if ($app.ExitCode -ne 0) { throw "Siames exited with code $($app.ExitCode)" }
       - name: Build and launch the macOS app
         if: runner.os == 'macOS'
